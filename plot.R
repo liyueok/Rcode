@@ -49,16 +49,16 @@ library(VennDiagram)
 library(webshot)
 library(dplyr)
 rm(list = ls())
-##
-metadata <- read.xlsx("metadata.xlsx",sheet = "metadata")
-pathogen <- read.xlsx("pathogen.xlsx",sheet = "pathogen")
-pa.class <- read.xlsx("pa.class.xlsx",sheet = "pa.class")
-dataARG1 <- read.xlsx("dataARG.xlsx",sheet = "dataARG")
-dataVFG1 <- read.xlsx("dataVFG.xlsx",sheet = "dataVFG")
-dataMGE1 <- read.xlsx("dataMGE.xlsx",sheet = "dataMGE")
+#
+metadata <- read.xlsx("Supplyment tables.xlsx",sheet = "Table S1")
+pathogen <- read.xlsx("Supplyment tables.xlsx",sheet = "Table S2")
+pa.class <- read.xlsx("Supplyment tables.xlsx",sheet = "Table S3")
+dataARG1 <- read.xlsx("Supplyment tables.xlsx",sheet = "Table S4")
+dataVFG1 <- read.xlsx("Supplyment tables.xlsx",sheet = "Table S6")
+dataMGE1 <- read.xlsx("Supplyment tables.xlsx",sheet = "Table S5")
 ####Figure 1A####
 df <- metadata %>% dplyr::select(Class,order,Diet,Condition,Sample.type,Season) %>% mutate(Freq = 1)
-df_long <- df %>%make_long(Season,Sample.type,Condition,Class,Diet,order)%>%filter(!is.na(node)) 
+df_long <- df %>% make_long(Season,Sample.type,Condition,Class,Diet,order)%>%filter(!is.na(node)) 
 ggplot(df_long, aes(x = x, next_x = next_x, node = node, next_node = next_node, fill = node)) +
   geom_sankey(flow.alpha = 0.3, node.color = "gray", show.legend = FALSE) +
   geom_sankey_text(aes(label = node), size =2.5, color = "black") +
@@ -74,7 +74,39 @@ ggplot(df_long, aes(x = x, next_x = next_x, node = node, next_node = next_node, 
 ggsave("Figure.1A.pdf",width = 8, height = 3)
 ####Figure 1C and 1D####
 #
-df1 <- read.xlsx("Figure.1C.xlsx",sheet = "Sheet 1")
+df1 <- merge(metadata, pathogen, by = "Library") %>%
+  group_by(S, Library) %>%
+  summarise(Total_RPM = sum(RPM), .groups = "drop") %>%
+  pivot_wider(
+    names_from = Library,
+    values_from = Total_RPM,
+    values_fill = 0)%>%
+  column_to_rownames(var = "S")%>%t()
+df2 <- as.data.frame(decostand(df1, method = "hellinger"))
+df2$Library <- rownames(df2)
+df1 <- metadata %>% dplyr::select(order,"Library","Sample.type")%>% 
+  filter(if (!any(c("Sample.type", "Season") %in% names(.))) !is.na(order) else TRUE) %>% 
+  mutate(Sample.type = ifelse(Sample.type != "Soil", "Animal", Sample.type)) %>%
+  dplyr::select(-order)
+colnames(df1)[1] <- "sample"
+colnames(df1)[2] <- "group"
+genus <- df2 %>% dplyr::select(-Library) %>% t()
+group <- df1
+Shannon <- vegan::diversity(genus, index = "shannon", MARGIN = 2, base = exp(1))
+index <- as.data.frame(cbind(Shannon))
+index$sample<- c(rownames(index))
+alphadata <- merge(index,group,by = 'sample')
+data_long <- tidyr::gather(alphadata, variable, value, -sample, -group)
+#
+data_long2 <- metadata %>% mutate(pathogen_ratio=pathogen.reads/clean.reads,pathogen_num=pathogen_number/Number_of_Species) %>%
+  dplyr::select("Library","pathogen_ratio","pathogen_num","Sample.type") %>%
+  mutate(Sample.type = ifelse(Sample.type != "Soil", "Animal", Sample.type)) %>%
+  pivot_longer(
+    cols = c(pathogen_ratio, pathogen_num),
+    names_to = "variable",
+    values_to = "value") %>% rename(sample=Library,group=Sample.type)
+#
+df1 <- rbind(data_long, data_long2)
 result <- df1 %>%
   rstatix::group_by(variable) %>%
   rstatix::wilcox_test(value ~ group) %>%
@@ -2004,11 +2036,7 @@ pdf("Figure.5F_venn.pdf")
 grid.draw(venn.plot)
 dev.off()
 ####Figure S5#####
-AMV_bac <- read.xlsx("AMV.bac.xlsx",sheet = "Sheet 1")
-AMV_bac1 <- AMV_bac %>% rename(CONTIGS=qseqid)
-ARGs_bac <- dataARG1 %>% merge(AMV_bac1, by = "CONTIGS",all.x =F) 
-taxa <- ARGs_bac
-data <- taxa %>% dplyr::select(GENE,RESISTANCE, ARG.classes, CONTIGS, phylum, class, order, family) %>%
+data <- dataARG1 %>% dplyr::select(GENE,RESISTANCE, ARG.classes, CONTIGS, phylum, class, order, family) %>%
   mutate(contig_bac = sapply(1:nrow(.), function(i) {
     parts <- c("d__Bacteria")
     if (!is.na(phylum[i])) parts <- c(parts, paste0("p__", phylum[i]))
@@ -2031,7 +2059,7 @@ for (i in 1:7) {
 }
 result <- data.frame(Freq$GENE, result,Freq$Freq)
 names(result) <- c("ARG","Kingdom","Phylum","Class","Order","Family","Genus","Species","Freq")
-ARGs_m <- dataARG1 %>% dplyr::select(GENE,ARG.classes) %>% rename(ARG=GENE)
+ARGs_m <- dataARG1 %>% dplyr::select(GENE,ARG.classes) %>% dplyr::rename(ARG=GENE)
 result <-  merge(ARGs_m,result, by = "ARG",all.x = F)
 head(result)
 top5 <- names(sort(gene_counts, decreasing = TRUE))[1:10]
@@ -2252,59 +2280,41 @@ nodes_with_color <- nodes %>% mutate(FillColor = ifelse(Type == "Host", color_ma
 write.xlsx(nodes_with_color, "Figure.6A_nodes.xlsx")
 
 ####Figure 6B######
-AMVcontig <- read.xlsx("AMVcontigs.fulllength.xlsx",sheet = "AMVcontigs.fulllength")
-#
-MGE <- dataMGE1
-length(unique(MGE$SEQUENCE))
-length(unique(MGE$CONTIGS))
-MGE_CONTIGS <- unique(MGE$CONTIGS)
-length(unique(AMVcontig$CONTIGS))
-MGE.AMVcontig <- merge(MGE, AMVcontig, by = "CONTIGS",all.x = F)
 #
 AMV <- bind_rows(
-  dataARG1 %>% dplyr::select(Library, Type, GENE, RPKM, CONTIGS, Location) %>% 
-    inner_join(AMVcontig, by = "CONTIGS") %>% dplyr::select(Library, CONTIGS, GENE, Type, Location, Full.Length),
-  dataVFG1 %>% dplyr::select(Library, Type, GENE, RPKM, CONTIGS, Location) %>% 
-    inner_join(AMVcontig, by = "CONTIGS") %>% dplyr::select(Library, CONTIGS, GENE, Type, Location, Full.Length),
-  MGE.AMVcontig %>% dplyr::select(Library, CONTIGS, GENE, Type, Location, Full.Length))
+  dataARG1 %>% dplyr::select(Library, CONTIGS, GENE, Type, Location, Full.Length),
+  dataVFG1 %>% dplyr::select(Library, CONTIGS, GENE, Type, Location, Full.Length),
+  dataMGE1 %>% dplyr::select(Library, CONTIGS, GENE, Type, Location, Full.Length))
 head(AMV)
-AMV2 <- AMV %>%
-  separate(Location, into = c("molecule", "start", "end", "direction"), sep = "\\.") %>%
+AMV2 <- AMV %>% dplyr::select(-CONTIGS) %>%
+  separate(Location, into = c("CONTIGS", "start", "end", "direction"), sep = "\\.") %>%
   mutate(direction = case_when(direction == "-" ~ "1",direction == "+" ~ "0"),
     strand = ifelse(direction == "0", "forward", "reverse")) %>%
-  dplyr::select(-CONTIGS) %>% mutate(start = as.numeric(start),end = as.numeric(end) )
+    mutate(start = as.numeric(start),end = as.numeric(end) )
 head(AMV2)
-AMV2_sorted <- AMV2 %>% arrange(molecule)
+AMV2_sorted <- AMV2 %>% arrange(CONTIGS)
 AMV2_sorted1 <- metadata %>% 
   dplyr::select(Library, Class) %>%
   mutate_all(~ ifelse(is.na(.), "Soil", .)) %>%
   inner_join(AMV2_sorted, by = "Library")
 unique(AMV2_sorted1$Class)
 AMV2_sorted1 <- AMV2_sorted1 %>%
-  group_by(molecule) %>%
+  group_by(CONTIGS) %>%
   mutate(to_remove = any(sapply(1:n(), function(i) {
     others <- setdiff(1:n(), i)
     any(abs(start[i] - start[others]) <= 10 | abs(end[i] - end[others]) <= 10)
   }))) %>%
   filter(!to_remove) %>% dplyr::select(-to_remove) %>% filter(n_distinct(Type) > 1) %>%
   ungroup() 
-AMV2_sorted2 <- AMV2_sorted1 %>% rename(qseqid=molecule)
 
-#
-AMV.bac0 <- read.xlsx("AMV.bac.xlsx",sheet = "Sheet 1")
-AMV.bac1 <- AMV.bac0 %>% dplyr::select(final_taxon,qseqid) %>% distinct()
-AMV_Bac <- merge(AMV.bac1, AMV2_sorted2, by = "qseqid", all.x =F) 
-ARG_class <- dataARG1 %>% dplyr::select(GENE,ARG.classes)
-AMV_Bac_ARGclass <- merge(AMV_Bac,ARG_class, by = "GENE", all.x =F) 
-table(AMV_Bac_ARGclass$ARG.classes)
 #
 AMV2_sorted1_updated <- AMV2_sorted1 %>%
   mutate(
     new_start = ifelse(direction == "1", end, start),
     new_end = ifelse(direction == "1", start, end)) %>%
   dplyr::select(-start, -end) %>%
-  rename(start = new_start, end = new_end) %>%
-  dplyr::select(Library, Class, GENE, Type, molecule, start, end, direction, Full.Length, strand)
+  dplyr::rename(start = new_start, end = new_end) %>%
+  dplyr::select(Library, Class, GENE, Type, CONTIGS, start, end, direction, Full.Length, strand)
 AMV2_sorted1 <- AMV2_sorted1_updated 
 head(AMV2_sorted1)
 arg_genes <- AMV2_sorted1 %>%
@@ -2326,17 +2336,17 @@ shared_genes <- unique(c(Aves_Mammalia, Aves_Soil,Mammalia_Soil))
 shared_genes
 
 for(gene_name in shared_genes) {
-  gene_molecules <- unique(AMV2_sorted1$molecule[AMV2_sorted1$GENE == gene_name])
-  ARG_filtered <- AMV2_sorted1 %>% filter(molecule %in% gene_molecules)
-  molecule_groups <- split(unique(ARG_filtered$molecule), 
-                           ceiling(seq_along(unique(ARG_filtered$molecule)) / 10))
+  gene_CONTIGSs <- unique(AMV2_sorted1$CONTIGS[AMV2_sorted1$GENE == gene_name])
+  ARG_filtered <- AMV2_sorted1 %>% filter(CONTIGS %in% gene_CONTIGSs)
+  CONTIGS_groups <- split(unique(ARG_filtered$CONTIGS), 
+                           ceiling(seq_along(unique(ARG_filtered$CONTIGS)) / 10))
   pdf_file <- paste0("Figure.6B_", gene_name, ".pdf")
-  pdf(pdf_file, width = 8, height = 2 * min(length(molecule_groups), 5))
-  for(i in seq_along(molecule_groups)) {
-    subset_data <- ARG_filtered %>% filter(molecule %in% molecule_groups[[i]])
-    p <- ggplot(subset_data, aes(xmin = start, xmax = end, y = molecule, fill = Type, label = GENE)) +
+  pdf(pdf_file, width = 8, height = 2 * min(length(CONTIGS_groups), 5))
+  for(i in seq_along(CONTIGS_groups)) {
+    subset_data <- ARG_filtered %>% filter(CONTIGS %in% CONTIGS_groups[[i]])
+    p <- ggplot(subset_data, aes(xmin = start, xmax = end, y = CONTIGS, fill = Type, label = GENE)) +
       geom_gene_arrow() + geom_gene_label(align = "centre", min.size = 0, size = 8) +
-      facet_wrap(~ molecule, scales = "free_y", ncol = 1, strip.position = "top") +
+      facet_wrap(~ CONTIGS, scales = "free_y", ncol = 1, strip.position = "top") +
       scale_x_continuous(limits = c(0, max(ARG_filtered$Full.Length, na.rm = TRUE) * 1.05),
                          expand = expansion(mult = 0.02)) +
       scale_fill_brewer(palette = "Set3") + labs(title = paste("Gene:", gene_name, "- Group", i)) +
@@ -2791,16 +2801,13 @@ ggsave("Figure.7D.pdf",width =4, height = 3)
 ####Figure 7E####
 #
 AMV.gene <- bind_rows(
-  dataARG1 %>% dplyr::select(Library, GENE, RPKM, CONTIGS),
-  dataVFG1 %>% dplyr::select(Library, GENE, RPKM, CONTIGS),
-  dataMGE1 %>% dplyr::select(Library, GENE, RPKM, CONTIGS)) %>% distinct()
+  dataARG1 %>% dplyr::select(final_taxon,Library, GENE, RPKM, CONTIGS),
+  dataVFG1 %>% dplyr::select(final_taxon,Library, GENE, RPKM, CONTIGS),
+  dataMGE1 %>% dplyr::select(final_taxon,Library, GENE, RPKM, CONTIGS)) %>% distinct()
 #
-AMV.bac <- read.xlsx("AMV.bac.xlsx",sheet = "Sheet 1") %>% rename(CONTIGS=qseqid)
-AMV.bac_cleaned <- AMV.bac %>%
-  separate(CONTIGS, into = c("Library", "contig_id"), sep = "_", extra = "merge", remove = FALSE) %>%
+AMV <- AMV.gene %>%
   separate(final_taxon, into = c("prefix", "taxon_name"), sep = "_", extra = "merge", remove = FALSE) %>%
-  dplyr::select(CONTIGS,taxon_name) %>% drop_na()
-AMV <-  merge(AMV.gene, AMV.bac_cleaned, by = "CONTIGS",all.x = F)
+  dplyr::select(-prefix) %>% drop_na()
 #
 pathogen1 <- pathogen %>%
   dplyr::select(Library, P, C, O, F, G, S, RPM) %>%
@@ -2808,7 +2815,6 @@ pathogen1 <- pathogen %>%
     cols = c(P, C, O, F, G, S),
     names_to = "taxon_level",
     values_to = "taxon_name") %>%
-  dplyr::select(Library, taxon_name, taxon_level, RPM) %>%
   group_by(Library, taxon_name, taxon_level) %>%
   summarise(RPM = sum(RPM, na.rm = TRUE), .groups = "drop")
 #
